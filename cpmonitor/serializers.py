@@ -151,7 +151,9 @@ class TaskSerializer(serializers.ModelSerializer):
 
     def get_children(self, obj):
         children = obj.get_children()
-        serializer = TaskSerializer(children, many=True)
+        if self.context.get("exclude_drafts"):
+            children = children.exclude(draft_mode=True)
+        serializer = TaskSerializer(children, many=True, context=self.context)
         return serializer.data
 
 
@@ -186,7 +188,10 @@ class TaskWithoutDraftModeSerializer(serializers.ModelSerializer):
 
     def get_children(self, obj):
         children = obj.get_children().exclude(draft_mode=True)
-        serializer = TaskSerializer(children, many=True)
+        # Keep the child fields from TaskSerializer and filter drafts at every depth.
+        serializer = TaskSerializer(
+            children, many=True, context={"exclude_drafts": True}
+        )
         return serializer.data
 
 
