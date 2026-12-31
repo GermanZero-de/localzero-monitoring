@@ -4,6 +4,7 @@ import re
 import requests
 import time
 import uuid
+from collections import Counter
 from datetime import date, datetime
 
 from PIL import Image
@@ -323,23 +324,29 @@ class CityList(APIView):
     List all cities.
     """
 
-    def get_execution_status_count(self, city, auth):
-        # Get task execution status count for the city
-        if auth:
-            tasks = Task.objects.filter(city=city)
-        else:
-            tasks = Task.objects.filter(city=city, draft_mode=False)
+    def get_execution_status_count(self, city_id, auth):
+        """Count the same visible leaf tasks as the city dashboard."""
+        tasks = Task.objects.filter(city_id=city_id).order_by("path")
+        counts = Counter()
+        # Treebeard stores each subtree together under its parent's path prefix.
+        # A published measure inside a draft group is still hidden from visitors.
+        draft_path = None
+        for path, draft, numchild, execution_status in tasks.values_list(
+            "path", "draft_mode", "numchild", "execution_status"
+        ).iterator():
+            if draft_path and path.startswith(draft_path):
+                continue
+            draft_path = path if draft and not auth else None
+            if not draft_path and numchild == 0:
+                counts[execution_status] += 1
 
-        status_summary = {
-            "complete": tasks.filter(execution_status=ExecutionStatus.COMPLETE).count(),
-            "asPlanned": tasks.filter(
-                execution_status=ExecutionStatus.AS_PLANNED
-            ).count(),
-            "delayed": tasks.filter(execution_status=ExecutionStatus.DELAYED).count(),
-            "failed": tasks.filter(execution_status=ExecutionStatus.FAILED).count(),
-            "unknown": tasks.filter(execution_status=ExecutionStatus.UNKNOWN).count(),
+        return {
+            "complete": counts[ExecutionStatus.COMPLETE],
+            "asPlanned": counts[ExecutionStatus.AS_PLANNED],
+            "delayed": counts[ExecutionStatus.DELAYED],
+            "failed": counts[ExecutionStatus.FAILED],
+            "unknown": counts[ExecutionStatus.UNKNOWN],
         }
-        return status_summary
 
     def get(self, request):
         if request.user.is_authenticated:
@@ -354,9 +361,8 @@ class CityList(APIView):
 
         if execution_status_param is not None:
             for city in city_data:
-                city_instance = City.objects.get(id=city["id"])
                 city["executionStatusCount"] = self.get_execution_status_count(
-                    city_instance, request.user.is_authenticated
+                    city["id"], request.user.is_authenticated
                 )
 
         return Response(city_data)
